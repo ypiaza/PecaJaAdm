@@ -1,0 +1,173 @@
+import { useEffect, useState } from "react";
+import { supabase } from "../supabaseClient";
+
+export default function AdminOrders() {
+  const [orders, setOrders] = useState([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    fetchOrders();
+
+    // 🔁 Atualização em tempo real (quando status muda no banco)
+    const channel = supabase
+      .channel("orders-changes")
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "orders" },
+        (payload) => {
+          console.log("🔔 Mudança detectada:", payload);
+          fetchOrders();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, []);
+
+  async function fetchOrders() {
+    setLoading(true);
+    const { data, error } = await supabase
+      .from("orders")
+      .select("*")
+      .neq("status", "finalizado")
+      .order("created_at", { ascending: true });
+
+    if (error) {
+      console.error("❌ Erro ao carregar pedidos:", error.message);
+    } else {
+      setOrders(data);
+    }
+    setLoading(false);
+  }
+
+  async function updateStatus(order, newStatus) {
+    console.log("🔄 Atualizando pedido:", order.id, "para", newStatus);
+
+    const { data, error } = await supabase
+      .from("orders")
+      .update({ status: newStatus })
+      .eq("id", order.id)
+      .select();
+
+    if (error) {
+      console.error("❌ Erro ao atualizar status:", error.message);
+      return;
+    }
+
+    console.log("✅ Pedido atualizado:", data);
+
+    // 💬 Envia mensagem automática no WhatsApp
+    let msg = "";
+    if (newStatus === "preparando") msg = "🍳 Seu pedido está sendo preparado!";
+    if (newStatus === "saiu_para_entrega") msg = "🛵 Seu pedido saiu para entrega!";
+    if (newStatus === "finalizado")
+      msg = "✅ Seu pedido foi concluído! Obrigado pela preferência ❤️";
+
+    if (msg) {
+      const numeroCliente = order.customer_phone.replace(/\D/g, "");
+      if (numeroCliente) {
+        const url = `https://wa.me/55${numeroCliente}?text=${encodeURIComponent(msg)}`;
+        window.open(url, "_blank");
+      }
+    }
+
+    // Atualiza a lista local sem precisar recarregar tudo
+    setOrders((prev) =>
+      prev
+        .map((o) => (o.id === order.id ? { ...o, status: newStatus } : o))
+        .filter((o) => o.status !== "finalizado") // remove concluídos
+    );
+  }
+
+  return (
+    <div className="w-full bg-white p-4 rounded-xl">
+      <h2 className="font-bold text-lg mb-4">📦 Pedidos em andamento</h2>
+
+      {loading ? (
+        <p>Carregando pedidos...</p>
+      ) : orders.length === 0 ? (
+        <p>Nenhum pedido ativo.</p>
+      ) : (
+        <div className="flex flex-col gap-6">
+          {orders.map((order) => (
+            <div
+              key={order.id}
+              className="border p-4 rounded-xl bg-gray-50 shadow transition-all duration-300"
+            >
+              <div className="flex justify-between items-center mb-2">
+                <strong className="text-lg">{order.customer_name}</strong>
+                <span className="text-sm text-gray-500">
+                  {new Date(order.created_at).toLocaleString("pt-BR")}
+                </span>
+              </div>
+
+              <p>📞 {order.customer_phone}</p>
+              <p>📍 {order.customer_address}</p>
+              {order.obs && <p>📝 {order.obs}</p>}
+
+              <div className="mt-3">
+                <p className="font-semibold mb-1">Itens:</p>
+                <ul className="list-disc pl-5">
+                  {order.items.map((item, i) => (
+                    <li key={i}>
+                      {item.quantidade}x {item.name} — R$ {item.price}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              <p className="font-bold text-red-600 mt-3">
+                💰 Total: R$ {Number(order.total).toFixed(2).replace(".", ",")}
+              </p>
+
+              <div className="mt-4 flex flex-col gap-2">
+                <span
+                  className={`px-3 py-1 rounded text-white w-fit capitalize ${
+                    order.status === "pendente"
+                      ? "bg-yellow-500"
+                      : order.status === "preparando"
+                      ? "bg-blue-500"
+                      : order.status === "saiu_para_entrega"
+                      ? "bg-green-500"
+                      : "bg-gray-500"
+                  }`}
+                >
+                  {order.status}
+                </span>
+
+                {order.status === "pendente" && (
+                  <button
+                    onClick={() => updateStatus(order, "preparando")}
+                    className="bg-blue-600 text-white px-3 py-1 rounded hover:bg-blue-700"
+                  >
+                    Marcar como preparando
+                  </button>
+                )}
+
+                {order.status === "preparando" && (
+                  <button
+                    onClick={() => updateStatus(order, "saiu_para_entrega")}
+                    className="bg-green-600 text-white px-3 py-1 rounded hover:bg-green-700"
+                  >
+                    Marcar como saiu para entrega
+                  </button>
+                )}
+
+                {order.status === "saiu_para_entrega" && (
+                  <button
+                    onClick={() => updateStatus(order, "finalizado")}
+                    className="bg-gray-700 text-white px-3 py-1 rounded hover:bg-gray-800"
+                  >
+                    Concluir pedido
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
