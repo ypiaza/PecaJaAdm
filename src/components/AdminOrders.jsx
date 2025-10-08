@@ -8,14 +8,14 @@ export default function AdminOrders() {
   useEffect(() => {
     fetchOrders();
 
-    // 🔁 Atualização em tempo real (quando status muda no banco)
+    // 🔁 Escuta em tempo real para atualizações na tabela
     const channel = supabase
-      .channel("orders-changes")
+      .channel("orders-realtime")
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "orders" },
         (payload) => {
-          console.log("🔔 Mudança detectada:", payload);
+          console.log("🟡 Mudança detectada:", payload);
           fetchOrders();
         }
       )
@@ -31,55 +31,79 @@ export default function AdminOrders() {
     const { data, error } = await supabase
       .from("orders")
       .select("*")
-      .neq("status", "finalizado")
       .order("created_at", { ascending: true });
 
     if (error) {
       console.error("❌ Erro ao carregar pedidos:", error.message);
     } else {
-      setOrders(data);
+      // mantém apenas os pedidos ativos
+      setOrders(data.filter((order) => order.status !== "finalizado"));
     }
     setLoading(false);
   }
 
+  // substitua sua função updateStatus atual por esta
   async function updateStatus(order, newStatus) {
-    console.log("🔄 Atualizando pedido:", order.id, "para", newStatus);
+    try {
+      console.log('Tentando atualizar:', order.id, '->', newStatus);
 
-    const { data, error } = await supabase
-      .from("orders")
-      .update({ status: newStatus })
-      .eq("id", order.id)
-      .select();
+      if (newStatus === 'finalizado') {
+        // primeiro atualiza (opcional), depois exclui — aqui vamos excluir diretamente
+        const { data: deletedData, error: deleteError } = await supabase
+          .from('orders')
+          .delete()
+          .eq('id', order.id)
+          .select();
 
-    if (error) {
-      console.error("❌ Erro ao atualizar status:", error.message);
-      return;
-    }
+        if (deleteError) {
+          console.error('Erro ao excluir pedido:', deleteError);
+          alert('Erro ao excluir pedido: ' + (deleteError.message || JSON.stringify(deleteError)));
+          return;
+        }
 
-    console.log("✅ Pedido atualizado:", data);
+        console.log('Pedido excluído do DB:', deletedData);
+        // notificar cliente
+        const msg = '✅ Seu pedido foi concluído! Obrigado pela preferência ❤️';
+        const numeroCliente = (order.customer_phone || '').replace(/\D/g, '');
+        if (numeroCliente) window.open(`https://wa.me/55${numeroCliente}?text=${encodeURIComponent(msg)}`, '_blank');
 
-    // 💬 Envia mensagem automática no WhatsApp
-    let msg = "";
-    if (newStatus === "preparando") msg = "🍳 Seu pedido está sendo preparado!";
-    if (newStatus === "saiu_para_entrega") msg = "🛵 Seu pedido saiu para entrega!";
-    if (newStatus === "finalizado")
-      msg = "✅ Seu pedido foi concluído! Obrigado pela preferência ❤️";
-
-    if (msg) {
-      const numeroCliente = order.customer_phone.replace(/\D/g, "");
-      if (numeroCliente) {
-        const url = `https://wa.me/55${numeroCliente}?text=${encodeURIComponent(msg)}`;
-        window.open(url, "_blank");
+        // atualizar estado local removendo pedido
+        setOrders(prev => prev.filter(o => o.id !== order.id));
+        return;
       }
-    }
 
-    // Atualiza a lista local sem precisar recarregar tudo
-    setOrders((prev) =>
-      prev
-        .map((o) => (o.id === order.id ? { ...o, status: newStatus } : o))
-        .filter((o) => o.status !== "finalizado") // remove concluídos
-    );
+      // atualizações normais (preparando -> saiu_para_entrega)
+      const { data: updatedData, error: updateError } = await supabase
+        .from('orders')
+        .update({ status: newStatus })
+        .eq('id', order.id)
+        .select();
+
+      if (updateError) {
+        console.error('Erro ao atualizar status no DB:', updateError);
+        alert('Erro ao atualizar status: ' + (updateError.message || JSON.stringify(updateError)));
+        return;
+      }
+
+      console.log('DB retornou (atualizado):', updatedData);
+
+      // enviar mensagem automática pro cliente
+      let msg = '';
+      if (newStatus === 'preparando') msg = '🍳 Seu pedido está sendo preparado!';
+      if (newStatus === 'saiu_para_entrega') msg = '🛵 Seu pedido saiu para entrega!';
+      if (msg) {
+        const numeroCliente = (order.customer_phone || '').replace(/\D/g, '');
+        if (numeroCliente) window.open(`https://wa.me/55${numeroCliente}?text=${encodeURIComponent(msg)}`, '_blank');
+      }
+
+      // atualiza o estado local com o novo status (sem refazer fetch completo)
+      setOrders(prev => prev.map(o => (o.id === order.id ? { ...o, status: newStatus } : o)));
+    } catch (err) {
+      console.error('Erro inesperado ao atualizar status:', err);
+      alert('Erro inesperado: ' + (err.message || JSON.stringify(err)));
+    }
   }
+
 
   return (
     <div className="w-full bg-white p-4 rounded-xl">
@@ -124,15 +148,14 @@ export default function AdminOrders() {
 
               <div className="mt-4 flex flex-col gap-2">
                 <span
-                  className={`px-3 py-1 rounded text-white w-fit capitalize ${
-                    order.status === "pendente"
+                  className={`px-3 py-1 rounded text-white w-fit capitalize ${order.status === "pendente"
                       ? "bg-yellow-500"
                       : order.status === "preparando"
-                      ? "bg-blue-500"
-                      : order.status === "saiu_para_entrega"
-                      ? "bg-green-500"
-                      : "bg-gray-500"
-                  }`}
+                        ? "bg-blue-500"
+                        : order.status === "saiu_para_entrega"
+                          ? "bg-green-500"
+                          : "bg-gray-500"
+                    }`}
                 >
                   {order.status}
                 </span>
