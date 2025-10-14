@@ -115,7 +115,7 @@ export default function AdminAddProduct() {
   }
 
   return (
-    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 h-screen bg-white w-full items-center justify-center p-2 place-content-center">
+    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 h-screen bg-white w-full items-center justify-center p-2 place-content-center rounded-xl">
       {/* Formulário */}
       <div className="w-full border h-full border-black/30 shadow-2xl rounded-2xl flex items-center justify-center p-2">
         <form onSubmit={handleSubmit} className="flex flex-col gap-2 w-full max-w-xl ">

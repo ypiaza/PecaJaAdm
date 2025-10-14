@@ -106,7 +106,7 @@ export default function AdminOrders() {
 
 
   return (
-    <div className="w-full bg-white p-4 rounded-xl">
+    <div className="w-full flex flex-col items-center justify-between bg-white rounded-xl">
       <h2 className="font-bold text-lg mb-4">📦 Pedidos em andamento</h2>
 
       {loading ? (
@@ -114,11 +114,11 @@ export default function AdminOrders() {
       ) : orders.length === 0 ? (
         <p>Nenhum pedido ativo.</p>
       ) : (
-        <div className="flex flex-col gap-6">
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-6 overflow-y-scroll max-h-[50rem] w-full">
           {orders.map((order) => (
             <div
               key={order.id}
-              className="border p-4 rounded-xl bg-gray-50 shadow transition-all duration-300"
+              className="border p-4 bg-white transition-all duration-300 border-black/30 shadow-2xl rounded-2xl"
             >
               <div className="flex justify-between items-center mb-2">
                 <strong className="text-lg">{order.customer_name}</strong>
